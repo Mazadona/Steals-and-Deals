@@ -31,21 +31,34 @@ Access the admin panel by appending `?admin=true` to the site URL:
 https://mazadona.github.io/Steals-and-Deals/?admin=true
 ```
 
+You sign in with Google. Only the account whose user id is in the database rules can change anything; everyone else can only read.
+
 From the admin panel you can:
 
-- Toggle any item between **Available**, **Reserved**, and **Sold**
-- Reserve an item for 2 hours (auto-expires back to Available)
-- Copy a pre-written Reserved message to send the buyer via Slack
+- Set any item to **Available**, **Reserved** or **Sold** (sold items stay on the site)
+- Reserve an item for 24 hours (it shows as Available again once the time passes)
+- Copy a pre-written Reserved message to send the buyer
 - Copy a Sold notification message
-- Copy a buyer confirmation link
-- View recent enquiries
 
 ---
+
+## Admin sign in (one off setup)
+
+Do these steps once in the [Firebase console](https://console.firebase.google.com/), project **steals-and-deals-f7545**:
+
+1. **Turn on Google sign in:** Build > Authentication > Get started > Sign-in method > Google > Enable > Save.
+2. **Allow the site's domain:** Authentication > Settings > Authorised domains > Add domain > `mazadona.github.io`.
+3. **Copy the web app config:** Project settings (gear icon) > General > Your apps. If there is no web app, click the `</>` icon to add one (no hosting needed). Copy `apiKey` and `appId` into `FIREBASE_CONFIG` near the top of the `<script>` in `index.html`, then push. These values are public by design.
+4. **Get your user id:** open `https://mazadona.github.io/Steals-and-Deals/?admin=true`, sign in, and press **Copy id**.
+5. **Lock the database:** Realtime Database > Rules. Paste the contents of [`database.rules.json`](database.rules.json), replace every `REPLACE_WITH_ADMIN_UID` with your user id, and click **Publish**.
+6. **Check it worked:** sign out, open the shop in a private window and confirm items still load. In the admin panel, signed in, change an item and change it back.
+
+Until step 5 is done, the database still accepts writes from anyone.
 
 ## Adding a new product
 
 1. Copy the product images into `/shop/` (the same folder as `index.html`)
-2. Open `index.html` and find the `products` array (around line 600)
+2. Open `index.html` and find the `products` array (around line 640)
 3. Add a new entry following this pattern:
 
 ```javascript
@@ -66,7 +79,7 @@ From the admin panel you can:
 5. Push to GitHub:
 
 ```bash
-cd /Users/mazenelaasser/work/shop
+cd path/to/Steals-and-Deals
 git add index.html photo1.jpg photo2.jpg
 git commit -m "Add new product: Product Name"
 git push
@@ -107,6 +120,7 @@ All key settings are at the top of the `<script>` section in `index.html`:
 | `SLACK_DM_URL` | Deep link that opens Slack DM with the seller |
 | `SELLER_NAME` | Seller's name shown in pre-written messages |
 | `RESERVATION_HOURS` | How long a reservation lasts before auto-expiring |
+| `FIREBASE_CONFIG` | Firebase web app config, used only for admin sign in |
 
 ---
 
@@ -117,23 +131,14 @@ All key settings are at the top of the `<script>` section in `index.html`:
 | Frontend | Vanilla HTML, CSS, JavaScript (single file) |
 | Hosting | GitHub Pages |
 | Database | Firebase Realtime Database (REST API) |
+| Admin sign in | Firebase Authentication (Google) |
 | Messaging | Slack deep links |
 
 ---
 
 ## Firebase rules
 
-The database is configured to only allow reads and writes on the three paths the site uses:
-
-```json
-{
-  "rules": {
-    "statuses":     { ".read": true, ".write": true },
-    "reservations": { ".read": true, ".write": true },
-    "enquiries":    { ".read": true, ".write": true }
-  }
-}
-```
+The rules live in [`database.rules.json`](database.rules.json). Anyone can read item statuses and reservations; only the admin user id can write. Paste them into the Firebase console when they change (see Admin sign in, step 5).
 
 ---
 

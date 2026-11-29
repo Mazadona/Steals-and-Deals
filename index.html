@@ -541,19 +541,8 @@
       background: #fef3c7; padding: 4px 10px; border-radius: 8px;
     }
 
-    /* ── ENQUIRIES TABLE ── */
-    .enquiry-row {
-      background: var(--surface); border-radius: 12px;
-      box-shadow: var(--shadow); padding: 14px 18px;
-      display: flex; align-items: center; gap: 12px;
-      margin-bottom: 10px; flex-wrap: wrap;
-    }
-    .enquiry-emoji { font-size: 1.5rem; flex-shrink: 0; }
-    .enquiry-info { flex: 1; min-width: 140px; }
-    .enquiry-info strong { display: block; font-size: .9rem; font-weight: 700; }
-    .enquiry-info span { font-size: .8rem; color: var(--muted); }
-    .enquiry-time { font-size: .78rem; color: var(--muted); white-space: nowrap; }
-    .no-enquiries { color: var(--muted); font-size: .9rem; padding: 16px 0; }
+    .admin-user { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .admin-user code { font-size: .78rem; background: var(--bg); padding: 2px 6px; border-radius: 6px; }
 
     @media (max-width: 600px) {
       .hero { padding-top: 40px; }
@@ -618,6 +607,18 @@
   const SLACK_DM_URL  = "https://canva.enterprise.slack.com/archives/D03N5D9JJJZ";
   const SELLER_NAME   = "Maz";
   const RESERVATION_HOURS = 24;
+
+  // Firebase web app config, used only by the admin panel to sign in.
+  // Copy the values from Firebase console > Project settings > General > Your apps.
+  // These values are public by design: the database rules decide who can write.
+  const FIREBASE_CONFIG = {
+    apiKey:      "",
+    authDomain:  "steals-and-deals-f7545.firebaseapp.com",
+    databaseURL: FIREBASE_URL,
+    projectId:   "steals-and-deals-f7545",
+    appId:       "",
+  };
+  const FIREBASE_SDK_VERSION = "10.12.2";
 
   // ══════════════════════════════════════════════════════════════
   // PRODUCT DATA
@@ -953,44 +954,48 @@
     } catch {
       statuses = {}; reservations = {};
     }
-    // Auto-expire reservations that have passed
+    // Treat reservations that have passed as available. Visitors only read;
+    // the admin panel writes the change back when Maz signs in.
+    for (const id of expiredReservationIds()) statuses[id] = "available";
+  }
+
+  function expiredReservationIds() {
     const now = Date.now();
-    for (const [id, expiry] of Object.entries(reservations)) {
-      if (statuses[id] === "reserved" && new Date(expiry).getTime() < now) {
-        statuses[id] = "available";
-        setFirebase(`statuses/${id}`, "available");
-        deleteFirebase(`reservations/${id}`);
+    return Object.entries(reservations)
+      .filter(([id, expiry]) => statuses[id] === "reserved" && new Date(expiry).getTime() < now)
+      .map(([id]) => id);
+  }
+
+  // Writes need a signed in admin. The ID token is sent as ?auth=, which the
+  // database rules check against the admin's user id.
+  async function writeFirebase(path, method, value) {
+    const user = window.firebase?.auth?.().currentUser;
+    if (!user) {
+      showToast("Please sign in to the admin panel first.");
+      return false;
+    }
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`${FIREBASE_URL}/${path}.json?auth=${encodeURIComponent(token)}`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: value === undefined ? undefined : JSON.stringify(value),
+      });
+      if (!res.ok) {
+        showToast(res.status === 401
+          ? "Not saved: this account is not allowed to make changes."
+          : `Not saved: Firebase returned ${res.status}.`);
+        return false;
       }
-    }
-  }
-
-  async function setFirebase(path, value) {
-    try {
-      await fetch(`${FIREBASE_URL}/${path}.json`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(value),
-      });
+      return true;
     } catch {
-      showToast("⚠️ Could not save — check Firebase URL in config.");
+      showToast("Not saved: could not reach Firebase.");
+      return false;
     }
   }
 
-  async function deleteFirebase(path) {
-    try {
-      await fetch(`${FIREBASE_URL}/${path}.json`, { method: "DELETE" });
-    } catch {}
-  }
-
-  async function pushFirebase(path, value) {
-    try {
-      await fetch(`${FIREBASE_URL}/${path}.json`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(value),
-      });
-    } catch {}
-  }
+  function setFirebase(path, value) { return writeFirebase(path, "PUT", value); }
+  function deleteFirebase(path)     { return writeFirebase(path, "DELETE"); }
 
   function getStatus(id) { return statuses[id] || "available"; }
 
@@ -1174,7 +1179,7 @@
   // ══════════════════════════════════════════════════════════════
   // ENQUIRE MODAL
   // ══════════════════════════════════════════════════════════════
-  async function openEnquireModal(id) {
+  function openEnquireModal(id) {
     const p = products.find(x => x.id === id);
     if (typeof gtag !== "undefined") gtag('event', 'enquire_click', { item_id: id, item_name: p.name });
     const msg = `Hi ${SELLER_NAME}, I have a question about:\nItem: ${p.name}\nPrice: $${p.price.toFixed(2)}\nLink: ${pageUrl()}`;
@@ -1183,12 +1188,6 @@
       title: p.name,
       sub: "Copy the message below, then open your Slack DM to send it.",
       message: msg,
-    });
-    // Log enquiry to Firebase (fire and forget)
-    pushFirebase(`enquiries/${id}`, {
-      item: p.name,
-      price: p.price,
-      time: new Date().toISOString(),
     });
   }
 
@@ -1253,96 +1252,105 @@
   }
 
   // ══════════════════════════════════════════════════════════════
-  // CONFIRM RECEIPT PAGE  (?confirm=ID)
-  // ══════════════════════════════════════════════════════════════
-  function renderConfirmPage(id) {
-    const p      = products.find(x => x.id === id);
-    const status = getStatus(id);
-
-    if (!p) {
-      document.getElementById("app").innerHTML = `
-        <div class="special-page"><div class="special-card">
-          <div class="sp-icon">❓</div>
-          <h2>Invalid link</h2>
-          <p>This confirmation link doesn't match any item.</p>
-        </div></div>`;
-      return;
-    }
-
-    if (status === "sold") {
-      document.getElementById("app").innerHTML = `
-        <div class="special-page"><div class="special-card">
-          <div class="sp-icon">✅</div>
-          <h2>Already confirmed!</h2>
-          <p>Receipt for <strong>${p.name}</strong> was already confirmed. Thank you!</p>
-        </div></div>`;
-      return;
-    }
-
-    document.getElementById("app").innerHTML = `
-      <div class="special-page"><div class="special-card">
-        <div class="sp-icon">📦</div>
-        <h2>Did you receive your item?</h2>
-        <p>Please confirm you've received:<br/>
-        <strong>${p.name}</strong><br/>
-        <span style="font-size:.9rem;">$${p.price.toFixed(2)}</span></p>
-        <button class="confirm-btn" id="confirm-btn" onclick="confirmReceipt(${id})">
-          ✓ Yes, I received it!
-        </button>
-      </div></div>`;
-  }
-
-  async function confirmReceipt(id) {
-    const btn = document.getElementById("confirm-btn");
-    btn.disabled = true; btn.textContent = "Saving…";
-    statuses[id] = "sold";
-    await setFirebase(`statuses/${id}`, "sold");
-    await deleteFirebase(`reservations/${id}`);
-    document.getElementById("app").innerHTML = `
-      <div class="special-page"><div class="special-card">
-        <div class="sp-icon">🎉</div>
-        <h2>Thank you!</h2>
-        <p>Your receipt is confirmed. Enjoy your item!</p>
-      </div></div>`;
-  }
-
-  // ══════════════════════════════════════════════════════════════
   // ADMIN PANEL  (?admin=true)
+  // Sign in with Google through Firebase Auth. The database rules only
+  // accept writes from the admin's user id, so the page itself holds no secret.
   // ══════════════════════════════════════════════════════════════
-  const ADMIN_PIN = "2017";   // ← change this to your own PIN
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src; s.onload = resolve; s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+
+  async function loadFirebaseAuth() {
+    if (window.firebase?.auth) return;
+    const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
+    await loadScript(`${base}/firebase-app-compat.js`);
+    await loadScript(`${base}/firebase-auth-compat.js`);
+    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+  }
+
+  function renderAdminMessage(title, body) {
+    document.getElementById("app").innerHTML = `
+      <div class="special-page"><div class="special-card">
+        <h2>${title}</h2>
+        ${body}
+      </div></div>`;
+  }
 
   async function renderAdminPanel() {
-    const stored = sessionStorage.getItem("admin_auth");
-    if (stored !== ADMIN_PIN) {
-      const entered = prompt("Enter admin PIN:");
-      if (entered !== ADMIN_PIN) {
-        document.getElementById("app").innerHTML = `
-          <div style="max-width:400px;margin:120px auto;text-align:center;font-family:inherit">
-            <div style="font-size:2.5rem;margin-bottom:16px">🔒</div>
-            <h2 style="margin-bottom:8px">Access denied</h2>
-            <p style="color:#9a8070">Incorrect PIN.</p>
-          </div>`;
-        return;
-      }
-      sessionStorage.setItem("admin_auth", ADMIN_PIN);
+    if (!FIREBASE_CONFIG.apiKey || !FIREBASE_CONFIG.appId) {
+      renderAdminMessage("Admin sign in is not set up yet",
+        `<p>Add the Firebase web app config to <strong>FIREBASE_CONFIG</strong> in index.html. See the README, section "Admin sign in".</p>`);
+      return;
     }
+    try {
+      await loadFirebaseAuth();
+    } catch {
+      renderAdminMessage("Could not load sign in", `<p>Check your connection and reload the page.</p>`);
+      return;
+    }
+    firebase.auth().onAuthStateChanged(user => {
+      if (user) renderAdminInventory(user);
+      else renderAdminSignIn();
+    });
+  }
+
+  function renderAdminSignIn() {
+    renderAdminMessage("Admin sign in",
+      `<p>Sign in with the Google account that manages this shop.</p>
+       <button class="confirm-btn" onclick="adminSignIn()">Sign in with Google</button>`);
+  }
+
+  async function adminSignIn() {
+    try {
+      await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider());
+    } catch (e) {
+      showToast("Sign in did not complete. Please try again.");
+    }
+  }
+
+  function adminSignOut() { firebase.auth().signOut(); }
+
+  async function renderAdminInventory(user) {
     document.getElementById("app").innerHTML = `
       <div class="admin-wrap">
         <div class="admin-header">
           <h2>🔧 Admin Panel</h2>
           <p>
-            <strong>Reserve (2 hrs)</strong> — marks item as reserved for 2 hours and gives you a message to paste back to the buyer.<br/>
-            <strong>Mark Sold</strong> — greys out item and gives you a "SOLD" notification to post.<br/>
-            <strong>📋 Confirm link</strong> — link to send the buyer so they can confirm receipt.
+            <strong>Reserve 24 hrs</strong> marks an item as reserved for ${RESERVATION_HOURS} hours. Use 💬 Reserved msg to copy a message for the buyer.<br/>
+            <strong>Sold</strong> greys out the item and keeps it on the page. Use 🎉 Sold msg to copy a notification.
+          </p>
+          <p class="admin-user">
+            Signed in as ${escapeHtml(user.email || "unknown")}. User id: <code>${escapeHtml(user.uid)}</code>
+            <button class="admin-copy-btn" onclick="copyText('${escapeHtml(user.uid)}','User id copied.')">Copy id</button>
+            <button class="admin-copy-btn" onclick="adminSignOut()">Sign out</button>
           </p>
         </div>
         <div class="admin-section-title">📦 Inventory</div>
         <div id="admin-list"></div>
-        <div class="admin-section-title">💬 Recent Enquiries</div>
-        <div id="enquiries-list"><em style="color:var(--muted);font-size:.9rem;">Loading…</em></div>
       </div>`;
     renderAdminList();
-    loadEnquiries();
+    await releaseExpiredReservations();
+  }
+
+  // Write back reservations that ran out while nobody was signed in.
+  async function releaseExpiredReservations() {
+    const ids = Object.keys(reservations)
+      .filter(id => new Date(reservations[id]).getTime() < Date.now());
+    for (const id of ids) {
+      if (await setFirebase(`statuses/${id}`, "available")) {
+        await deleteFirebase(`reservations/${id}`);
+        delete reservations[id];
+      }
+    }
+    if (ids.length) renderAdminList();
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
   function renderAdminList() {
@@ -1377,43 +1385,34 @@
             ${timerHtml}
             <button class="admin-copy-btn" onclick="copyReservedMsg(${p.id})" title="Copy message to send buyer">💬 Reserved msg</button>
             <button class="admin-copy-btn" onclick="copySoldMsg(${p.id})" title="Copy sold notification">🎉 Sold msg</button>
-            <button class="admin-copy-btn" onclick="copyConfirmLink(${p.id})" title="Copy buyer confirmation link">📋 Confirm link</button>
           </div>
         </div>`;
     }).join("");
   }
 
   async function adminSet(id, status) {
+    if (!(await setFirebase(`statuses/${id}`, status))) return;
     statuses[id] = status;
-    await setFirebase(`statuses/${id}`, status);
-    if (status !== "reserved") {
-      delete reservations[id];
+    if (status !== "reserved" && reservations[id]) {
       await deleteFirebase(`reservations/${id}`);
+      delete reservations[id];
     }
     renderAdminList();
-    renderGrid();
     showToast(`Saved: ${status}`);
   }
 
   async function adminReserve(id) {
     const expiry = new Date(Date.now() + RESERVATION_HOURS * 60 * 60 * 1000).toISOString();
+    if (!(await setFirebase(`reservations/${id}`, expiry))) return;
+    if (!(await setFirebase(`statuses/${id}`, "reserved"))) return;
     statuses[id]     = "reserved";
     reservations[id] = expiry;
-    await setFirebase(`statuses/${id}`, "reserved");
-    await setFirebase(`reservations/${id}`, expiry);
     renderAdminList();
-    renderGrid();
     showToast(`Reserved until ${formatExpiry(expiry)}`);
   }
 
   async function adminSold(id) {
-    statuses[id] = "sold";
-    delete reservations[id];
-    await setFirebase(`statuses/${id}`, "sold");
-    await deleteFirebase(`reservations/${id}`);
-    renderAdminList();
-    renderGrid();
-    showToast("Marked as sold");
+    await adminSet(id, "sold");
   }
 
   function copyReservedMsg(id) {
@@ -1430,58 +1429,10 @@
     copyText(msg, "🎉 Sold message copied! Paste it in Slack.");
   }
 
-  function copyConfirmLink(id) {
-    copyText(`${pageUrl()}?confirm=${id}`, "✓ Confirmation link copied — send it to your buyer!");
-  }
-
   function copyText(text, successMsg) {
     navigator.clipboard.writeText(text)
       .then(() => showToast(successMsg))
       .catch(() => showToast("Could not copy — please copy manually."));
-  }
-
-  // ══════════════════════════════════════════════════════════════
-  // ENQUIRIES LIST (admin)
-  // ══════════════════════════════════════════════════════════════
-  async function loadEnquiries() {
-    const el = document.getElementById("enquiries-list");
-    if (!el) return;
-    try {
-      const res  = await fetch(`${FIREBASE_URL}/enquiries.json`);
-      const data = await res.json();
-      if (!data) { el.innerHTML = `<p class="no-enquiries">No enquiries yet.</p>`; return; }
-
-      const rows = [];
-      for (const [itemId, entries] of Object.entries(data)) {
-        if (!entries) continue;
-        for (const [, entry] of Object.entries(entries)) {
-          rows.push({ ...entry, itemId: parseInt(itemId) });
-        }
-      }
-      rows.sort((a, b) => new Date(b.time) - new Date(a.time));
-
-      if (!rows.length) { el.innerHTML = `<p class="no-enquiries">No enquiries yet.</p>`; return; }
-
-      el.innerHTML = rows.slice(0, 20).map(r => {
-        const p = products.find(x => x.id === r.itemId);
-        const icon = p?.image
-          ? `<img src="${p.image}" style="width:36px;height:36px;border-radius:8px;object-fit:cover;" />`
-          : `<span class="enquiry-emoji">${p?.emoji || "❓"}</span>`;
-        const t = new Date(r.time);
-        const timeStr = t.toLocaleDateString() + " " + t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        return `
-          <div class="enquiry-row">
-            ${icon}
-            <div class="enquiry-info">
-              <strong>${r.item}</strong>
-              <span>$${r.price?.toFixed(2)}</span>
-            </div>
-            <span class="enquiry-time">${timeStr}</span>
-          </div>`;
-      }).join("");
-    } catch {
-      el.innerHTML = `<p class="no-enquiries">Could not load enquiries.</p>`;
-    }
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -1583,9 +1534,7 @@
   async function init() {
     await loadStatuses();
     const params = new URLSearchParams(window.location.search);
-    if (params.has("confirm")) {
-      renderConfirmPage(parseInt(params.get("confirm")));
-    } else if (params.has("admin")) {
+    if (params.has("admin")) {
       renderAdminPanel();
     } else {
       renderShop();
