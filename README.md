@@ -31,7 +31,7 @@ Access the admin panel by appending `?admin=true` to the site URL:
 https://mazadona.github.io/Steals-and-Deals/?admin=true
 ```
 
-You sign in with Google. Only the account whose user id is in the database rules can change anything; everyone else can only read.
+You sign in with Google. Only accounts listed under `admins` in the database can change anything; everyone else can only read. See "Adding another admin" below.
 
 From the admin panel you can:
 
@@ -50,10 +50,19 @@ Do these steps once in the [Firebase console](https://console.firebase.google.co
 2. **Allow the site's domain:** Authentication > Settings > Authorised domains > Add domain > `mazadona.github.io`.
 3. **Copy the web app config:** Project settings (gear icon) > General > Your apps. If there is no web app, click the `</>` icon to add one (no hosting needed). Copy `apiKey` and `appId` into `FIREBASE_CONFIG` near the top of the `<script>` in `index.html`, then push. These values are public by design.
 4. **Get your user id:** open `https://mazadona.github.io/Steals-and-Deals/?admin=true`, sign in, and press **Copy id**.
-5. **Lock the database:** Realtime Database > Rules. Paste the contents of [`database.rules.json`](database.rules.json), replace every `REPLACE_WITH_ADMIN_UID` with your user id, and click **Publish**.
-6. **Check it worked:** sign out, open the shop in a private window and confirm items still load. In the admin panel, signed in, change an item and change it back.
+5. **Make yourself an admin:** Realtime Database > Data. Hover over the top line, click **+**, name it `admins` and add a child whose name is your user id and whose value is `true`. Click **Add**.
+6. **Lock the database:** Realtime Database > Rules. Paste the contents of [`database.rules.json`](database.rules.json) and click **Publish**.
+7. **Check it worked:** sign out, open the shop in a private window and confirm items still load. In the admin panel, signed in, change an item and change it back.
 
-Until step 5 is done, the database still accepts writes from anyone.
+Until step 6 is done, the database still accepts writes from anyone.
+
+## Adding another admin
+
+1. The new admin opens `https://mazadona.github.io/Steals-and-Deals/?admin=true`, signs in with their Google account and presses **Copy id**. They will see "this account is not allowed to make changes" until step 2 is done.
+2. In the Firebase console, Realtime Database > Data, open `admins`, click **+**, paste their user id as the name and `true` as the value, and click **Add**.
+3. They reload the admin page and can now make changes.
+
+To remove an admin, delete their line under `admins`. Nobody can add admins from the website; only the Firebase console can.
 
 ## Adding a new product
 
@@ -71,7 +80,7 @@ Until step 5 is done, the database still accepts writes from anyone.
   images: ["photo1.jpg", "photo2.jpg"],  // files must be in the /shop/ folder
   category: "home",                // electronics | fashion | home | sports | beauty | baby
   condition: "Like New",           // New | Like New | Good
-  badge: "Sale",                   // optional — remove this line if not needed
+  badge: "New",                    // optional. Items with origPrice get "Save X%" automatically
 },
 ```
 
@@ -138,11 +147,11 @@ All key settings are at the top of the `<script>` section in `index.html`:
 
 ## Firebase rules
 
-The rules live in [`database.rules.json`](database.rules.json). Anyone can read item statuses and reservations; only the admin user id can write. Paste them into the Firebase console when they change (see Admin sign in, step 5).
+The rules live in [`database.rules.json`](database.rules.json). Anyone can read item statuses and reservations; only user ids listed under `admins` can write, and nobody can change `admins` from the website. Paste them into the Firebase console when they change (see Admin sign in, step 5).
 
 ---
 
 ## Pickup & delivery
 
-- **Pickup:** Waterloo NSW 2017 — available for all items
-- **Delivery:** Surry Hills office — available for select items, upon agreement
+- **Pickup:** Waterloo NSW 2017. The exact meeting spot is shared once a time is agreed
+- **Payment:** cash or PayID on pickup
