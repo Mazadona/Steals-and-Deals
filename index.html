@@ -1098,7 +1098,7 @@
       const imgHtml = p.images
         ? renderCarousel(p)
         : p.image
-          ? `<img class="card-image" src="${p.image}" alt="${p.name}" onclick="openLightbox('${p.image}','${p.name.replace(/'/g,"\\'")}')"/>`
+          ? `<img class="card-image" loading="lazy" decoding="async" src="${p.image}" alt="${p.name}" onclick="openLightbox('${p.image}','${p.name.replace(/'/g,"\\'")}')"/>`
           : `<div class="card-image placeholder">${p.emoji}</div>`;
 
       let statusLabel;
@@ -1411,7 +1411,7 @@
       const expiry = getReservationExpiry(p.id);
       const thumbSrc = p.images?.[0] || p.image;
       const thumb = thumbSrc
-        ? `<img class="admin-thumb-img" src="${thumbSrc}" alt="${p.name}" />`
+        ? `<img class="admin-thumb-img" loading="lazy" decoding="async" src="${thumbSrc}" alt="${p.name}" />`
         : `<span class="admin-thumb-emoji">${p.emoji || "📦"}</span>`;
 
       const timerHtml = (status === "reserved" && expiry)
@@ -1496,11 +1496,11 @@
     const name = p.name.replace(/'/g, "\\'");
 
     if (imgs.length === 1) {
-      return `<img class="card-image" src="${imgs[0]}" alt="${p.name}" onclick="openLightbox('${imgs[0]}','${name}')" style="cursor:zoom-in;"/>`;
+      return `<img class="card-image" loading="lazy" decoding="async" src="${imgs[0]}" alt="${p.name}" onclick="openLightbox('${imgs[0]}','${name}')" style="cursor:zoom-in;"/>`;
     }
 
     const slides = imgs.map((src, i) =>
-      `<img src="${src}" alt="${name} ${i+1}" onclick="carouselLightbox(${id})" />`
+      `<img loading="lazy" decoding="async" src="${src}" alt="${name} ${i+1}" onclick="carouselLightbox(${id})" />`
     ).join("");
     const dots = imgs.map((_, i) =>
       `<span class="dot${i===0?" active":""}" onclick="event.stopPropagation();carouselGoTo(${id},${i},${imgs.length})"></span>`
