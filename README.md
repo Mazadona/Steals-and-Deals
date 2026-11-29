@@ -66,7 +66,7 @@ To remove an admin, delete their line under `admins`. Nobody can add admins from
 
 ## Adding a new product
 
-1. Copy the product images into `/shop/` (the same folder as `index.html`)
+1. Copy the product images into `/shop/` (the same folder as `index.html`). Shrink each photo first so its longest side is about 1400 pixels (most phone photo editors can do this); full size phone photos make the page slow on mobile data
 2. Open `index.html` and find the `products` array (around line 640)
 3. Add a new entry following this pattern:
 
