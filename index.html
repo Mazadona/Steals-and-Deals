@@ -286,6 +286,14 @@
       padding: 2px 8px; border-radius: 20px; z-index: 5;
     }
 
+    /* ── SOLD SECTION ── */
+    .section-title {
+      max-width: 1200px; margin: 0 auto;
+      padding: 0 24px 16px;
+      font-size: 1.3rem; font-weight: 800;
+    }
+    .section-title span { color: var(--muted); font-weight: 600; font-size: 1rem; }
+
     /* ── PRODUCT BADGE ── */
     .product-badge {
       position: absolute; top: 12px; left: 12px;
@@ -1002,8 +1010,10 @@
   function getReservationExpiry(id) { return reservations[id] || null; }
 
   function formatExpiry(isoString) {
-    const d = new Date(isoString);
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    // Sydney time with the day, for example "Sun 3:15 pm".
+    return new Date(isoString).toLocaleString("en-AU", {
+      weekday: "short", hour: "numeric", minute: "2-digit", timeZone: "Australia/Sydney",
+    });
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -1020,16 +1030,15 @@
           <p>Huge savings today! Browse our items and reach out via Slack to enquire or buy. We'll get back to you right away.</p>
         </div>
         <div class="pickup-card">
-          <div class="pickup-card-title">📦 Pickup & Delivery</div>
+          <div class="pickup-card-title">📦 Pickup &amp; payment</div>
           <div class="pickup-row">
             <span class="pickup-icon">📍</span>
-            <p><strong>Pickup — Waterloo NSW 2017</strong>Available for all items. Arrange a time after we agree on the sale.</p>
+            <p><strong>Pickup in Waterloo NSW 2017</strong>We share the exact meeting spot once we agree a time.</p>
           </div>
           <div class="pickup-row">
-            <span class="pickup-icon">🏢</span>
-            <p><strong>Delivery — Surry Hills Office</strong>Available for select items. Drop-off to the office can be arranged.</p>
+            <span class="pickup-icon">💵</span>
+            <p><strong>Cash or PayID on pickup</strong>Pay when you collect the item.</p>
           </div>
-          <p class="pickup-note">All logistics are upon agreement with the Canvanaut. Just mention your preference when you enquire or buy!</p>
         </div>
       </section>
       <div class="filters">
@@ -1042,6 +1051,8 @@
         <button class="filter-btn" onclick="applyFilter('baby',this)">Baby</button>
       </div>
       <div class="products" id="product-grid"></div>
+      <h2 class="section-title" id="sold-title" hidden></h2>
+      <div class="products" id="sold-grid"></div>
     `;
     renderGrid();
   }
@@ -1050,17 +1061,35 @@
     const list = (activeFilter === "all"
       ? products
       : products.filter(p => p.category === activeFilter)
-    ).slice().sort((a, b) => {
-      const aSold = getStatus(a.id) === "sold" ? 1 : 0;
-      const bSold = getStatus(b.id) === "sold" ? 1 : 0;
-      if (aSold !== bSold) return aSold - bSold; // sold items sink to bottom
-      return a.id - b.id;                         // otherwise sort by ID
-    });
-
-    const grid = document.getElementById("product-grid");
+    ).slice().sort((a, b) => a.id - b.id);
+    const forSale   = list.filter(p => getStatus(p.id) !== "sold");
+    const sold      = list.filter(p => getStatus(p.id) === "sold");
+    const grid      = document.getElementById("product-grid");
+    const soldGrid  = document.getElementById("sold-grid");
+    const soldTitle = document.getElementById("sold-title");
     if (!grid) return;
+    grid.innerHTML     = forSale.map(renderCard).join("");
+    soldGrid.innerHTML = sold.map(renderCard).join("");
+    soldTitle.hidden   = sold.length === 0;
+    soldTitle.innerHTML = `Sold <span>(${sold.length})</span>`;
+    // Attach swipe for any carousels
+    list.forEach(p => { if (p.images && p.images.length > 1) attachCarouselSwipe(p.id, p.images.length); });
+  }
 
-    grid.innerHTML = list.map(p => {
+  // Whole dollars stay whole, otherwise two decimals.
+  function formatPrice(n) {
+    return `$${n % 1 === 0 ? n : n.toFixed(2)}`;
+  }
+
+  // Badge text worked out from the prices, so it always matches them.
+  function discountBadge(p) {
+    if (p.origPrice && p.origPrice > p.price) {
+      return `Save ${Math.round((1 - p.price / p.origPrice) * 100)}%`;
+    }
+    return p.badge && p.badge !== "Sale" ? p.badge : "";
+  }
+
+  function renderCard(p) {
       const status     = getStatus(p.id);
       const isSold     = status === "sold";
       const isReserved = status === "reserved";
@@ -1117,7 +1146,7 @@
           <button class="card-link-btn" onclick="copyProductLink(${p.id}, this)" title="Copy link to this item">🔗</button>
           ${isSold
             ? `<span class="badge-sold">Sold</span>`
-            : p.badge ? `<span class="product-badge">${p.badge}</span>` : ""}
+            : discountBadge(p) ? `<span class="product-badge">${discountBadge(p)}</span>` : ""}
           ${!isSold ? `
           <div class="badge-stack">
             <span class="status-badge status-${status}">${statusLabel}</span>
@@ -1131,16 +1160,12 @@
           </div>
           <div class="card-footer">
             <div class="price">
-              <span class="price-main">$${p.price % 1 === 0 ? p.price : p.price.toFixed(2)}</span>
-              ${p.origPrice ? `<span class="price-orig">$${p.origPrice % 1 === 0 ? p.origPrice : p.origPrice.toFixed(2)}</span>` : ""}
+              <span class="price-main">${formatPrice(p.price)}</span>
+              ${p.origPrice ? `<span class="price-orig">${formatPrice(p.origPrice)}</span>` : ""}
             </div>
             ${footerActions}
           </div>
         </div>`;
-    }).join("");
-
-    // Attach swipe for any carousels
-    list.forEach(p => { if (p.images && p.images.length > 1) attachCarouselSwipe(p.id, p.images.length); });
   }
 
   function applyFilter(cat, btn) {
@@ -1182,7 +1207,7 @@
   function openEnquireModal(id) {
     const p = products.find(x => x.id === id);
     if (typeof gtag !== "undefined") gtag('event', 'enquire_click', { item_id: id, item_name: p.name });
-    const msg = `Hi ${SELLER_NAME}, I have a question about:\nItem: ${p.name}\nPrice: $${p.price.toFixed(2)}\nLink: ${pageUrl()}`;
+    const msg = `Hi ${SELLER_NAME}, I have a question about:\nItem: ${p.name}\nPrice: $${p.price.toFixed(2)}\nLink: ${pageUrl()}?item=${p.id}`;
     showModal({
       tag: "enquire", tagLabel: "Enquire",
       title: p.name,
@@ -1197,7 +1222,7 @@
   function openBuyModal(id) {
     const p = products.find(x => x.id === id);
     if (typeof gtag !== "undefined") gtag('event', 'buy_click', { item_id: id, item_name: p.name });
-    const msg = `I would like to buy:\nItem: ${p.name}\nPrice: $${p.price.toFixed(2)}\nI understand it will be reserved for ${RESERVATION_HOURS} hours once you confirm.`;
+    const msg = `I would like to buy:\nItem: ${p.name}\nPrice: $${p.price.toFixed(2)}\nLink: ${pageUrl()}?item=${p.id}\nI understand it will be reserved for ${RESERVATION_HOURS} hours once you confirm.`;
     showModal({
       tag: "buy", tagLabel: "Buy",
       title: p.name,
