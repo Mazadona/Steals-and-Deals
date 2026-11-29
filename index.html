@@ -1292,6 +1292,8 @@
       renderAdminMessage("Could not load sign in", `<p>Check your connection and reload the page.</p>`);
       return;
     }
+    // Surface any error from a redirect sign in that brought us back here.
+    firebase.auth().getRedirectResult().catch(e => showSignInError(e));
     firebase.auth().onAuthStateChanged(user => {
       if (user) renderAdminInventory(user);
       else renderAdminSignIn();
@@ -1301,15 +1303,38 @@
   function renderAdminSignIn() {
     renderAdminMessage("Admin sign in",
       `<p>Sign in with the Google account that manages this shop.</p>
-       <button class="confirm-btn" onclick="adminSignIn()">Sign in with Google</button>`);
+       <button class="confirm-btn" onclick="adminSignIn()">Sign in with Google</button>
+       <p id="signin-error" role="alert" style="margin:16px 0 0;"></p>`);
   }
 
   async function adminSignIn() {
     try {
       await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider());
     } catch (e) {
-      showToast("Sign in did not complete. Please try again.");
+      showSignInError(e);
     }
+  }
+
+  function adminSignInRedirect() {
+    firebase.auth().signInWithRedirect(new firebase.auth.GoogleAuthProvider());
+  }
+
+  // Keep the reason on screen (not a 3 second toast) with its code, so it can be reported.
+  function showSignInError(e) {
+    const code = e?.code || "unknown";
+    const reasons = {
+      "auth/popup-blocked": "Your browser blocked the sign in window. Allow pop-ups for this site, or use the other option below.",
+      "auth/popup-closed-by-user": "The sign in window closed before sign in finished.",
+      "auth/cancelled-popup-request": "Another sign in window was already open.",
+      "auth/unauthorized-domain": "This web address is not on the Firebase authorised domains list.",
+      "auth/operation-not-allowed": "Google sign in is not turned on in Firebase.",
+      "auth/network-request-failed": "Could not reach Google. Check your connection.",
+    };
+    const el = document.getElementById("signin-error");
+    if (!el) { showToast(`Sign in failed (${code}).`); return; }
+    el.innerHTML = `${escapeHtml(reasons[code] || "Sign in did not complete.")}<br/>
+      <small>Error code: <code>${escapeHtml(code)}</code></small><br/>
+      <button class="admin-copy-btn" style="margin:12px auto 0;" onclick="adminSignInRedirect()">Try signing in without a pop-up</button>`;
   }
 
   function adminSignOut() { firebase.auth().signOut(); }
